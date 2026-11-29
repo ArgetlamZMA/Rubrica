@@ -226,8 +226,10 @@ function docHasForms(doc) { return Object.values(doc.sources).some(s => s.hasFor
 
 /** Abre bytes como documento nuevo (pestaña) */
 async function openBytes(name, bytes, extra = {}) {
+  const t0 = performance.now();
   return withBusy('Abriendo ' + name + '…', async () => {
     const doc = new Doc(isPdfName(name) ? name : baseName(name) + '.pdf');
+    doc._t0 = t0;
     doc.pages = await addFileToDoc(doc, bytes, name, extra.mime);
     const s0 = Object.values(doc.sources)[0];
     if (s0.kind === 'pdf') {
@@ -240,6 +242,7 @@ async function openBytes(name, bytes, extra = {}) {
     if (extra.androidUri) doc.androidUri = extra.androidUri;
     if (s0.sigs && s0.sigs.length) setTimeout(() => toast(`Este documento tiene ${s0.sigs.length} firma(s) digital(es). Revíselas en el panel «Firmas».`, '', 6000), 300);
     if (s0.kind === 'image') doc.dirty = true;
+    diagLog('abrir', `${doc.pages.length} pág., ${Math.round(bytes.length / 1024)} KB: listo en ${Math.round(performance.now() - t0)} ms`);
     addDoc(doc);
     addRecent(doc);
     // solicitud de firma: si el documento espera firmas, se muestra quién sigue

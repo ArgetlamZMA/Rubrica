@@ -71,7 +71,11 @@ function initViewerEvents() {
   new ResizeObserver(() => {
     const w = v.clientWidth, h = v.clientHeight; if (!w || (w === lastW && h === lastH)) return;
     const changed = lastW && (Math.abs(w - lastW) > 2 || Math.abs(h - lastH) > 2); lastW = w; lastH = h;
-    const d = D(); if (changed && d && d.view !== 'organize' && typeof d.zoom === 'string') { clearTimeout(R.rz); R.rz = setTimeout(() => renderViewer(true), 120); }
+    const d = D(); if (changed && d && d.view !== 'organize' && typeof d.zoom === 'string') {
+      clearTimeout(R.rz);
+      // solo se redibuja si cambia la escala (en «ajustar al ancho», un cambio de alto no la cambia)
+      R.rz = setTimeout(() => { const d2 = D(); if (d2 === d && Math.abs(computeScale(d) - d.scale) / d.scale > 0.005) renderViewer(true); }, 120);
+    }
   }).observe($('#viewer-wrap'));
 }
 function onViewerDown(e) {

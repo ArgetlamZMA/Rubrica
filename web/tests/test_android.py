@@ -20,9 +20,13 @@ MOCK = r"""
     async write(o) { calls.push('write:' + o.uri); window.__saved = o.data; return { uri: o.uri }; },
     async share(o) { calls.push('share:' + o.name); return {}; },
     async print(o) { calls.push('print'); return {}; },
-    async openDocument() { calls.push('openDocument'); const b = new Uint8Array(await (await fetch('/__t/texto.pdf')).arrayBuffer()); let s = ''; for (const v of b) s += String.fromCharCode(v);
+    // con staged: el archivo se entrega como temporal (path) que la página lee en binario; sin él, en base64 (versiones anteriores)
+    async openDocument(o) { calls.push('openDocument' + (o && o.staged ? ':staged' : ''));
+      if (o && o.staged) return { files: [{ uri: 'content://docs/texto.pdf', name: 'texto.pdf', mime: 'application/pdf', path: '/__t/texto.pdf' }] };
+      const b = new Uint8Array(await (await fetch('/__t/texto.pdf')).arrayBuffer()); let s = ''; for (const v of b) s += String.fromCharCode(v);
       return { files: [{ uri: 'content://docs/texto.pdf', name: 'texto.pdf', mime: 'application/pdf', data: btoa(s) }] }; },
-    async read(o) { return this.openDocument(); },
+    async read(o) { return this.openDocument(o); },
+    async release(o) { calls.push('release:' + o.path); return {}; },
     // certificado de usuario instalado en Android (KeyChain): se simula con el .p12 de prueba
     async chooseCertificate(o) { calls.push('chooseCertificate'); return window.__mkCert(); },
     async getCertificate(o) { calls.push('getCertificate:' + o.alias); return window.__mkCert(); },
@@ -35,7 +39,7 @@ MOCK = r"""
   window.__mkCert = async () => { const { certs } = await window.__p12(); const c = certs[0];
     return { alias: 'Firma SAR Christian', keyType: 'RSA', subject: 'CN=X', issuer: 'CN=Y', notBefore: +c.validity.notBefore, notAfter: +c.validity.notAfter,
       chain: certs.map(x => btoa(forge.asn1.toDer(forge.pki.certificateToAsn1(x)).getBytes())) }; };
-  window.Capacitor = { isNativePlatform: () => true, registerPlugin: () => plugin, Plugins: { Rubrica: plugin } };
+  window.Capacitor = { isNativePlatform: () => true, registerPlugin: () => plugin, Plugins: { Rubrica: plugin }, convertFileSrc: p => p };
 })();
 """
 
@@ -115,6 +119,36 @@ async def main():
         check(r3 is False or r3 is True, 'botón Atrás en inicio')
         # firma digital con el certificado instalado en Android
         await pg.evaluate("S.settings.androidCertAlias = ''"); await open_android_pdf(pg)
+        calls = await pg.evaluate("__calls")
+        check('openDocument:staged' in calls and 'release:/__t/texto.pdf' in calls and await pg.evaluate("D().name") == 'texto.pdf',
+              'abre el archivo en binario desde un temporal (sin base64) y luego lo borra')
+        check(await pg.evaluate("navigator.serviceWorker ? navigator.serviceWorker.getRegistrations().then(r => r.length) : 0") == 0, 'en Android no se registra el service worker')
+        # el visor no se queda en blanco si cambia mientras dibuja (la pantalla se reacomoda al abrir)
+        # dibujo lento, como en un teléfono con un PDF escaneado
+        await pg.evaluate("window.__dp = drawPage; drawPage = async function () { await new Promise(r => setTimeout(r, 700)); return window.__dp.apply(this, arguments); }; 0")
+        await pg.evaluate("D().zoom = 'fitw'; renderViewer(false)"); await pg.wait_for_timeout(200)
+        busy_before = await pg.evaluate("R.running")
+        await pg.evaluate("setZoom(120)")  # la vista se rehace con dibujos aún en curso
+        await pg.wait_for_timeout(3000)
+        await pg.evaluate("drawPage = window.__dp; 0")
+        drawn = await pg.evaluate("[...R.els.values()].filter(x => x.visible && x.canvas && x.scale === D().scale).length")
+        check(busy_before >= 1 and drawn >= 1, f'tras rehacerse la vista con dibujos en curso ({busy_before}), las páginas visibles se dibujan sin desplazarse ({drawn})')
+        await pg.evaluate("D().zoom = 'fitw'; renderViewer(false)"); await pg.wait_for_timeout(1500)
+        await pg.evaluate("window.__rv = 0; const rv = renderViewer; renderViewer = function () { window.__rv++; return rv.apply(this, arguments); }; 0")
+        await pg.set_viewport_size({'width': 384, 'height': 700}); await pg.wait_for_timeout(800)
+        check(await pg.evaluate("window.__rv") == 0 and await pg.evaluate("[...R.els.values()].filter(x => x.canvas).length") >= 1,
+              'un cambio de alto (teclado, barras) no borra ni redibuja las páginas')
+        await pg.set_viewport_size({'width': 320, 'height': 700}); await pg.wait_for_timeout(1500)
+        check(await pg.evaluate("window.__rv") == 1, 'un cambio de ancho sí ajusta la escala')
+        await pg.set_viewport_size({'width': 384, 'height': 824}); await pg.wait_for_timeout(800)
+        # registro de diagnóstico: tiempos de apertura y errores, para copiar o compartir
+        txt = await pg.evaluate("diagText()")
+        check('Android' in txt and 'listo en' in txt and 'primera página dibujada' in txt, 'el diagnóstico registra plataforma y tiempos de apertura')
+        await pg.evaluate("toast('Prueba de error', 'err')")
+        await pg.evaluate("() => { diagDialog(); }"); await pg.wait_for_selector('.modal textarea')
+        check('Prueba de error' in await pg.locator('.modal textarea').input_value(), 'los avisos de error quedan en el diagnóstico')
+        await pg.click('.modal button:has-text("Compartir")'); await pg.wait_for_timeout(400)
+        check('share:diagnostico-rubrica.txt' in await pg.evaluate("__calls"), 'el diagnóstico se puede compartir como texto')
         await pg.evaluate("void digitalSignDialog()"); await pg.wait_for_selector('.modal')
         check(await pg.locator('.modal select[aria-label="Firmar como"] option[value="a:?"]').count() == 1, 'ofrece el certificado de Android en «Firmar como»')
         check(await pg.evaluate("document.querySelector('.modal select[aria-label=\"Marca de tiempo\"]').value") == 'sar', 'marca de tiempo del SAR por defecto en la app')

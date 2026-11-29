@@ -41,7 +41,39 @@ function ic(name, cls = 'ic') {
 function icEl(name) { const t = document.createElement('template'); t.innerHTML = ic(name); return t.content.firstChild; }
 function escapeHtml(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
+/* ---------- Registro de diagnóstico (solo en este equipo; el usuario lo copia o comparte si quiere) ---------- */
+const DIAG_KEY = 'rubrica-diag';
+function diagLog(kind, msg) {
+  try {
+    const a = JSON.parse(localStorage.getItem(DIAG_KEY) || '[]');
+    a.push([new Date().toISOString().slice(0, 19).replace('T', ' '), kind, String(msg).slice(0, 600)]);
+    localStorage.setItem(DIAG_KEY, JSON.stringify(a.slice(-60)));
+  } catch { }
+}
+window.addEventListener('error', e => diagLog('error', (e.message || (e.target && e.target.tagName ? 'no cargó ' + e.target.tagName + ' ' + (e.target.src || e.target.href || '') : e.type)) + (e.filename ? ' @' + e.filename.split('/').pop() + ':' + e.lineno : '')), true);
+window.addEventListener('unhandledrejection', e => diagLog('promesa', e.reason && (e.reason.stack || e.reason.message) || e.reason));
+function diagText() {
+  const mem = performance.memory ? ` · memoria JS ${Math.round(performance.memory.usedJSHeapSize / 1048576)}/${Math.round(performance.memory.jsHeapSizeLimit / 1048576)} MB` : '';
+  let log = []; try { log = JSON.parse(localStorage.getItem(DIAG_KEY) || '[]'); } catch { }
+  return [`Rúbrica ${typeof APP_VERSION !== 'undefined' ? APP_VERSION : ''} · ${typeof CAP !== 'undefined' && CAP ? 'Android' : typeof NATIVE !== 'undefined' && NATIVE ? 'Windows' : 'Web'}${mem}`,
+    navigator.userAgent, `Pantalla ${screen.width}×${screen.height} @${devicePixelRatio} · ventana ${innerWidth}×${innerHeight}`, '',
+    ...(log.length ? log.map(l => l.join(' · ')) : [tr('Sin eventos registrados.')])].join('\n');
+}
+async function diagDialog() {
+  const ta = el('textarea', { readOnly: true, rows: 14, style: { width: '100%', fontFamily: 'monospace', fontSize: '11px' }, 'aria-label': tr('Registro de diagnóstico') });
+  ta.value = diagText();
+  const m = openModal({ title: tr('Diagnóstico'), wide: true, body: el('div', {}, el('p', { class: 'hint', text: tr('Errores y tiempos de apertura recientes de esta app. No se envían a ningún lado: cópielos o compártalos para reportar un problema.') }), ta), buttons: [
+    { label: 'Borrar', value: 'clear' },
+    ...(typeof CAP !== 'undefined' && CAP ? [{ label: 'Compartir', value: 'share' }] : []),
+    { label: 'Copiar', value: 'copy', primary: true }] });
+  const r = await (m && m.result ? m.result : m);
+  if (r === 'clear') { localStorage.removeItem(DIAG_KEY); toast(tr('Registro borrado.'), 'ok'); }
+  else if (r === 'copy') { try { await navigator.clipboard.writeText(ta.value); toast(tr('Copiado.'), 'ok'); } catch { ta.select(); document.execCommand('copy'); toast(tr('Copiado.'), 'ok'); } }
+  else if (r === 'share') { try { await PSN.share({ name: 'diagnostico-rubrica.txt', mime: 'text/plain', data: u8ToB64(new TextEncoder().encode(ta.value)) }); } catch (e) { toast(e.message || String(e), 'err'); } }
+}
+
 function toast(msg, kind = '', ms = 3200) {
+  if (kind === 'err') diagLog('aviso', msg);
   const t = el('div', { class: 'toast ' + kind, text: msg });
   $('#toasts').append(t);
   setTimeout(() => t.remove(), ms);

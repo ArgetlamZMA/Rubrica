@@ -65,7 +65,7 @@ function addRecent(doc) {
 }
 async function openRecent(r) {
   try {
-    if (r.kind === 'android') { if (!PSN) throw new Error('Este archivo se abrió en Android.'); const f = await withBusy('Abriendo…', () => PSN.read({ uri: r.ref.uri })); await openBytes(f.name, b64ToU8(f.data), { androidUri: r.ref.uri }); }
+    if (r.kind === 'android') { if (!PSN) throw new Error('Este archivo se abrió en Android.'); const f = await withBusy('Abriendo…', () => PSN.read({ uri: r.ref.uri, staged: true })); await openBytes(f.name, await androidFileBytes(f), { androidUri: r.ref.uri }); }
     else if (r.kind === 'native') { if (!NATIVE) throw new Error('Este archivo se abrió desde la app de escritorio.'); await openNativePath(r.ref.path); }
     else if (r.kind === 'local') {
       const h = await idb.get('h:' + r.ref.handleId);
