@@ -1,5 +1,7 @@
 # Cambios
 
+Las incidencias corregidas se registran en [Issues](https://github.com/ArgetlamZMA/Rubrica/issues?q=is%3Aissue) con el número entre paréntesis.
+
 ## 1.5.0 — en preparación
 - **Redacción que conserva el texto**: la página redactada sigue siendo buscable y se puede copiar, excepto lo que está bajo los recuadros. Cualquier palabra que toque un recuadro se elimina del archivo.
 - **Quitar información oculta** (*Proteger*): crea una copia limpia sin metadatos ni XMP, adjuntos, JavaScript y acciones automáticas, enlaces que ejecutan programas, capas ocultas, miniaturas ni datos privados de otras aplicaciones; opcionalmente sin comentarios, formularios ni marcadores. Muestra un informe de lo que quitó.
@@ -23,9 +25,10 @@
 
 ### Correcciones (Android)
 
-- **Páginas en blanco al abrir** (a veces durante minutos): si la pantalla se reacomodaba mientras se dibujaban las primeras páginas, el visor se quedaba esperando y no las dibujaba hasta que uno se desplazaba. Ahora siempre continúa, cancela los dibujos que ya no sirven y no redibuja nada si solo cambia el alto (teclado, barras del sistema).
+- **Páginas en blanco al abrir** (a veces durante minutos, #3): si la pantalla se reacomodaba mientras se dibujaban las primeras páginas, el visor se quedaba esperando y no las dibujaba hasta que uno se desplazaba. Ahora siempre continúa, cancela los dibujos que ya no sirven y no redibuja nada si solo cambia el alto (teclado, barras del sistema).
 - **Abrir archivos grandes ya no agota la memoria**: el documento pasa de Android a la página en binario desde un temporal, en lugar de un bloque de texto base64 un tercio más grande y copiado varias veces. Los temporales se borran al leerlos y al iniciar la app.
-- **Errores de caché**: la app de Android ya no usa el *service worker* de la versión web, que guardaba copias de la app y del OCR en la caché y podía servir una versión vieja tras actualizar. Al iniciar se retira junto con su caché.
+- **Errores de caché** (#4): la app de Android ya no usa el *service worker* de la versión web, que guardaba copias de la app y del OCR en la caché y podía servir una versión vieja tras actualizar. Al iniciar se retira junto con su caché.
+- **El APK de una compilación de prueba ya se instala sobre la versión publicada** (#5): usa el código de su versión (1.5.0 → 10500) en lugar del número de ejecución, que era menor.
 - **Diagnóstico** (*Configuración → Diagnóstico…*): registra en el equipo los errores y los tiempos de apertura, para copiarlos o compartirlos al reportar un problema. No se envía nada.
 
 ## 1.4.0 — en preparación
