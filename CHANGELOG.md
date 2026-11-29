@@ -21,6 +21,13 @@
 - **Deshacer usa mucha menos memoria**: las páginas que no cambian se comparten entre pasos del historial (un documento de 120 páginas con OCR pasa de ≈1,2 GB a ≈40 MB en 40 pasos). Hasta 100 pasos, con un límite de 64 MB.
 - Leer en voz alta también lee las páginas giradas.
 
+### Correcciones (Android)
+
+- **Páginas en blanco al abrir** (a veces durante minutos): si la pantalla se reacomodaba mientras se dibujaban las primeras páginas, el visor se quedaba esperando y no las dibujaba hasta que uno se desplazaba. Ahora siempre continúa, cancela los dibujos que ya no sirven y no redibuja nada si solo cambia el alto (teclado, barras del sistema).
+- **Abrir archivos grandes ya no agota la memoria**: el documento pasa de Android a la página en binario desde un temporal, en lugar de un bloque de texto base64 un tercio más grande y copiado varias veces. Los temporales se borran al leerlos y al iniciar la app.
+- **Errores de caché**: la app de Android ya no usa el *service worker* de la versión web, que guardaba copias de la app y del OCR en la caché y podía servir una versión vieja tras actualizar. Al iniciar se retira junto con su caché.
+- **Diagnóstico** (*Configuración → Diagnóstico…*): registra en el equipo los errores y los tiempos de apertura, para copiarlos o compartirlos al reportar un problema. No se envía nada.
+
 ## 1.4.0 — en preparación
 - **Códigos QR y de barras (Code 128)** en *Editar → Código QR / barras*: vectoriales (nítidos al imprimir), con el contenido editable en el panel de propiedades y texto legible opcional bajo el código de barras. Para enlaces, números de contenedor, guías, DUCA, etc.
 - **Sellos para logística y aduanas**: RECIBIDO CONFORME, LIQUIDADO, AFORADO, ENTREGADO, COPIA FIEL, NO NEGOCIABLE y los anteriores, con color según el tipo, fecha, hora y nombre del usuario. Se escriben en el idioma de la interfaz.

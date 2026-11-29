@@ -1293,3 +1293,9 @@ Zoom	Zoom	Zoom
 La TSA del SAR no requiere usuario. Si su servidor lo pide, la contraseña se guarda cifrada en este equipo (Windows: ligada a su cuenta; Android: en el almacén de claves del teléfono).	The SAR TSA does not require a user name. If your server asks for one, the password is stored encrypted on this device (Windows: tied to your account; Android: in the phone's key store).	A TSA do SAR não exige usuário. Se o seu servidor pedir, a senha é guardada criptografada neste dispositivo (Windows: vinculada à sua conta; Android: no armazenamento de chaves do telefone).
 La contraseña guardada no se puede leer aquí (se guardó en otro equipo o programa). Escríbala de nuevo en Preferencias de firma.	The saved password cannot be read here (it was saved on another device or program). Enter it again in Signature preferences.	A senha salva não pode ser lida aqui (foi salva em outro dispositivo ou programa). Digite-a novamente em Preferências de assinatura.
 Este navegador no puede guardar contraseñas cifradas.	This browser cannot store encrypted passwords.	Este navegador não pode guardar senhas criptografadas.
+Diagnóstico	Diagnostics	Diagnóstico
+Diagnóstico…	Diagnostics…	Diagnóstico…
+Registro de diagnóstico	Diagnostic log	Registro de diagnóstico
+Errores y tiempos de apertura recientes de esta app. No se envían a ningún lado: cópielos o compártalos para reportar un problema.	Recent errors and opening times of this app. They are not sent anywhere: copy or share them to report a problem.	Erros e tempos de abertura recentes deste app. Não são enviados a lugar nenhum: copie-os ou compartilhe-os para relatar um problema.
+Sin eventos registrados.	No events recorded.	Nenhum evento registrado.
+Registro borrado.	Log cleared.	Registro apagado.

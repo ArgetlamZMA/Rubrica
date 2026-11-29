@@ -342,6 +342,7 @@ async function settingsDialog(focus) {
       ...(!NATIVE && 'queryLocalFonts' in window ? [{ label: 'Cargar fuentes del equipo', onClick: async () => { await loadLocalFonts(false); return false; } }] : []),
       { label: 'Agregar fuente…', onClick: async () => { await addUserFont(); return false; } },
       { label: 'Preferencias de firma…', onClick: async () => { await signPrefsDialog(); return false; } },
+      { label: 'Diagnóstico…', onClick: async () => { await diagDialog(); return false; } },
       ...(CAP ? [] : [{ label: 'Atajos de teclado', onClick: async () => { await shortcutsDialog(); return false; } }]),
       ...(NATIVE ? [{ label: 'Buscar actualizaciones', onClick: async () => { await nativeCheckUpdates(true); return false; } }] : [])]
   });

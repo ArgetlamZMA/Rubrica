@@ -46,6 +46,8 @@ function computeScale(d) {
 function renderViewer(keepScroll) {
   const wrap = $('#viewer-wrap'), d = D();
   wrap.className = !d ? 'mode-home' : (d.view === 'organize' ? 'mode-organize' : '');
+  // los dibujos en curso de la vista anterior se cancelan: así liberan su turno enseguida
+  for (const x of R.els.values()) if (x.rt) try { x.rt.cancel(); } catch { }
   R.gen++; R.els.clear(); if (R.io) R.io.disconnect();
   pagesEl().innerHTML = '';
   if (!d) { renderHome(); updateStatus(); return; }
@@ -97,11 +99,13 @@ async function pumpRender() {
     const parts = R.els.get(p.id);
     R.running++;
     parts.task = renderPageCanvas(d, p, parts, gen).catch(e => { if (!/cancel/i.test(e?.name + e?.message)) console.warn(e); })
-      .finally(() => { R.running--; parts.task = null; if (gen === R.gen) pumpRender(); });
+      // siempre se sigue con la cola actual: si la vista cambió mientras dibujaba (p. ej. la pantalla se
+      // reacomodó al abrir en Android), las páginas nuevas quedaban en blanco hasta desplazarse
+      .finally(() => { R.running--; parts.task = null; parts.rt = null; pumpRender(); });
   }
 }
 /** Dibuja la página (contenido base) en un canvas */
-async function drawPage(doc, p, scale, canvas, dprCap = 2) {
+async function drawPage(doc, p, scale, canvas, dprCap = 2, onTask = null) {
   const [W, H] = dims(p), dpr = Math.min(window.devicePixelRatio || 1, dprCap);
   const k = scale * dpr;
   canvas.width = Math.max(1, Math.ceil(W * k)); canvas.height = Math.max(1, Math.ceil(H * k));
@@ -111,6 +115,7 @@ async function drawPage(doc, p, scale, canvas, dprCap = 2) {
     const pg = await src.pdf.getPage(p.idx + 1);
     const vp = pg.getViewport({ scale: k, rotation: rotT(p) });
     const task = pg.render({ canvasContext: ctx, viewport: vp, transform: [1, 0, 0, 1, -c.x * k, -c.y * k], annotationMode: pdfjsLib.AnnotationMode.ENABLE_FORMS });
+    if (onTask) onTask(task);
     await task.promise;
   } else if (src && src.kind === 'image') {
     const t = rotT(p), w = p.w, h = p.h;
@@ -125,10 +130,12 @@ async function drawPage(doc, p, scale, canvas, dprCap = 2) {
 async function renderPageCanvas(d, p, parts, gen) {
   const s = d.scale;
   const cv = el('canvas', { class: 'pc' });
-  await drawPage(d, p, s, cv);
-  if (gen !== R.gen) return;
+  await drawPage(d, p, s, cv, 2, t => { parts.rt = t; });
+  parts.rt = null;
+  if (gen !== R.gen) { cv.width = cv.height = 0; return; }
   if (parts.canvas) parts.canvas.replaceWith(cv); else parts.pe.prepend(cv);
   parts.canvas = cv; parts.scale = s;
+  if (d._t0) { diagLog('abrir', `primera página dibujada a los ${Math.round(performance.now() - d._t0)} ms`); d._t0 = 0; }
   const src = d.sources[p.src];
   if (src && src.kind === 'pdf') {
     await buildTextLayer(d, p, parts);

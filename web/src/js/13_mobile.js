@@ -13,9 +13,21 @@ const isPhone = () => window.matchMedia('(max-width: 760px)').matches;
 const isTouch = () => window.matchMedia('(pointer: coarse)').matches;
 
 /* ---------- Archivos ---------- */
+/** Bytes de un archivo entregado por Android: se lee en binario desde el temporal (path) por el servidor
+    local de Capacitor y luego se borra; las versiones anteriores lo mandaban en base64 (data). */
+async function androidFileBytes(f) {
+  if (f.data != null && !f.path) return b64ToU8(f.data);
+  try {
+    const r = await fetch(CAP.convertFileSrc(f.path));
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return new Uint8Array(await r.arrayBuffer());
+  } finally { PSN.release({ path: f.path }).catch(() => { }); }
+}
 async function androidOpen(imagesOnly) {
-  const r = await PSN.openDocument({ multiple: true, imagesOnly: !!imagesOnly });
-  return (r.files || []).map(f => ({ name: f.name, bytes: b64ToU8(f.data), mime: f.mime, uri: f.uri }));
+  const r = await PSN.openDocument({ multiple: true, imagesOnly: !!imagesOnly, staged: true });
+  const out = [];
+  for (const f of r.files || []) out.push({ name: f.name, bytes: await androidFileBytes(f), mime: f.mime, uri: f.uri });
+  return out;
 }
 async function androidOpenDocs() {
   for (const f of await androidOpen()) await openBytes(f.name, f.bytes, { mime: f.mime, androidUri: isPdfName(f.name) || f.mime === 'application/pdf' ? f.uri : null }).catch(e => toast(e.message, 'err'));
@@ -165,7 +177,7 @@ async function initMobile() {
   initPinchZoom();
   window.matchMedia('(max-width: 760px)').addEventListener('change', () => { renderSide(); renderProps(); });
   if (!PSN) return;
-  const openList = async files => { for (const f of files || []) await openBytes(f.name, b64ToU8(f.data), { mime: f.mime, androidUri: f.mime === 'application/pdf' || isPdfName(f.name) ? f.uri : null }).catch(e => toast(e.message, 'err')); };
+  const openList = async files => { for (const f of files || []) await openBytes(f.name, await androidFileBytes(f), { mime: f.mime, androidUri: f.mime === 'application/pdf' || isPdfName(f.name) ? f.uri : null }).catch(e => toast(e.message, 'err')); };
   try { PSN.addListener('filesReceived', ev => openList(ev.files)); } catch (e) { console.warn(e); }
   try { const r = await PSN.getLaunchFiles(); await openList(r.files); } catch (e) { console.warn(e); }
 }

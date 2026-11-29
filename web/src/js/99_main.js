@@ -244,7 +244,12 @@ function initChrome() {
   window.addEventListener('beforeunload', e => { if (S.docs.some(d => d.dirty)) { e.preventDefault(); e.returnValue = ''; } });
 }
 function initPwa() {
-  if (location.protocol.startsWith('http') && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(e => console.warn('SW', e));
+  if (CAP) {
+    // En la app de Android los archivos ya están en el teléfono: el service worker (pensado para la versión web)
+    // solo acumulaba copias en caché y podía servir una versión vieja tras actualizar. Se retira con su caché.
+    if ('serviceWorker' in navigator) navigator.serviceWorker.getRegistrations().then(rs => rs.forEach(r => r.unregister())).catch(() => { });
+    if (window.caches) caches.keys().then(ks => ks.forEach(k => caches.delete(k))).catch(() => { });
+  } else if (location.protocol.startsWith('http') && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(e => console.warn('SW', e));
   if ('launchQueue' in window) launchQueue.setConsumer(async p => { for (const h of p.files || []) await openHandle(h).catch(e => toast(e.message, 'err')); });
 }
 (async function boot() {

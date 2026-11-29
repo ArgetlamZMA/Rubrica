@@ -88,6 +88,10 @@ public class RubricaPlugin extends Plugin {
     public void load() {
         scanLauncher = getActivity().registerForActivityResult(
                 new ActivityResultContracts.StartIntentSenderForResult(), this::onScanResult);
+        // temporales de sesiones anteriores (archivos abiertos o compartidos que quedaron sin borrar)
+        // (antes de recoger el archivo de «Abrir con», para no borrarlo; son pocos archivos)
+        purgeDir(stageDir(), 0);
+        purgeDir(new File(getContext().getCacheDir(), "compartir"), 60 * 60 * 1000L);
         collectIntent(getActivity().getIntent(), false);
     }
 
@@ -118,7 +122,7 @@ public class RubricaPlugin extends Plugin {
             JSArray arr = new JSArray();
             for (Uri u : uris) {
                 try {
-                    JSObject f = fileInfo(u, true);
+                    JSObject f = stageFile(u);
                     synchronized (launchFiles) { if (!notify) launchFiles.add(f); }
                     arr.put(f);
                 } catch (Exception e) {
@@ -222,7 +226,7 @@ public class RubricaPlugin extends Plugin {
                 JSArray arr = new JSArray();
                 for (Uri u : uris) {
                     persist(u);
-                    arr.put(fileInfo(u, true));
+                    arr.put(call.getBoolean("staged", false) ? stageFile(u) : fileInfo(u, true));
                 }
                 JSObject r = new JSObject();
                 r.put("files", arr);
@@ -238,10 +242,30 @@ public class RubricaPlugin extends Plugin {
         String uri = call.getString("uri");
         if (uri == null) { call.reject("Falta uri"); return; }
         try {
-            call.resolve(fileInfo(Uri.parse(uri), true));
+            Uri u = Uri.parse(uri);
+            if (call.getBoolean("staged", false)) {
+                new Thread(() -> {
+                    try { call.resolve(stageFile(u)); }
+                    catch (Exception e) { call.reject("No se pudo leer el archivo (puede haberse movido o borrado): " + e.getMessage(), e); }
+                }).start();
+            } else call.resolve(fileInfo(u, true));
         } catch (Exception e) {
             call.reject("No se pudo leer el archivo (puede haberse movido o borrado): " + e.getMessage(), e);
         }
+    }
+
+    /** Borra un temporal creado por stageFile, una vez que la página leyó el archivo. */
+    @PluginMethod
+    public void release(PluginCall call) {
+        String path = call.getString("path");
+        try {
+            if (path != null) {
+                File f = new File(path).getCanonicalFile();
+                if (stageDir().getCanonicalFile().equals(f.getParentFile())) //noinspection ResultOfMethodCallIgnored
+                    f.delete();
+            }
+        } catch (Exception ignored) { /* se borra al iniciar la próxima vez */ }
+        call.resolve();
     }
 
     @PluginMethod
@@ -725,6 +749,47 @@ public class RubricaPlugin extends Plugin {
             if (in == null) throw new Exception("No se pudo abrir " + uri);
             return readAll(in);
         }
+    }
+
+    /* ---------- Archivos temporales para pasar documentos a la página ----------
+       Antes el archivo viajaba en base64 dentro del mensaje del puente (un PDF de 30 MB eran ~40 MB de texto,
+       copiados varias veces): lento y con riesgo de agotar la memoria del WebView. Ahora se copia a un temporal
+       y la página lo lee en binario por el servidor local de Capacitor; luego lo borra con release(). */
+    private File stageDir() {
+        File d = new File(getContext().getCacheDir(), "abrir");
+        //noinspection ResultOfMethodCallIgnored
+        d.mkdirs();
+        return d;
+    }
+
+    private JSObject stageFile(Uri uri) throws Exception {
+        JSObject f = fileInfo(uri, false);
+        String name = f.getString("name", "documento.pdf");
+        int dot = name.lastIndexOf('.');
+        String ext = dot > 0 ? name.substring(dot).replaceAll("[^A-Za-z0-9.]", "") : "";
+        File out = new File(stageDir(), java.util.UUID.randomUUID().toString() + ext);
+        long n = 0;
+        try (InputStream in = getContext().getContentResolver().openInputStream(uri); FileOutputStream os = new FileOutputStream(out)) {
+            if (in == null) throw new Exception("No se pudo abrir " + uri);
+            byte[] buf = new byte[262144];
+            int k;
+            while ((k = in.read(buf)) > 0) { os.write(buf, 0, k); n += k; }
+        } catch (Exception e) {
+            //noinspection ResultOfMethodCallIgnored
+            out.delete();
+            throw e;
+        }
+        f.put("path", out.getAbsolutePath());
+        f.put("size", n);
+        return f;
+    }
+
+    private static void purgeDir(File dir, long olderThanMs) {
+        File[] list = dir.listFiles();
+        if (list == null) return;
+        long now = System.currentTimeMillis();
+        for (File f : list) if (f.isFile() && now - f.lastModified() >= olderThanMs) //noinspection ResultOfMethodCallIgnored
+            f.delete();
     }
 
     private static byte[] readAll(InputStream in) throws java.io.IOException {
