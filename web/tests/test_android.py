@@ -14,12 +14,23 @@ MOCK = r"""
   const plugin = {
     async getLaunchFiles() { calls.push('getLaunchFiles'); return { files: [] }; },
     addListener(n, cb) { calls.push('addListener:' + n); window.__recv = cb; return { remove() {} }; },
-    async scan() { calls.push('scan'); return { pages: [{ data: mkJpeg('MANIFIESTO DE CARGA 001'), width: 1240, height: 1754 }, { data: mkJpeg('PAGINA DOS'), width: 1240, height: 1754 }] }; },
+    // como en Android: cada página escaneada llega como temporal (path) que la página lee en binario
+    async scan() { calls.push('scan'); const tmp = d => URL.createObjectURL(new Blob([Uint8Array.from(atob(d), c => c.charCodeAt(0))], { type: 'image/jpeg' }));
+      return { pages: [{ path: tmp(mkJpeg('MANIFIESTO DE CARGA 001')), width: 1240, height: 1754 }, { path: tmp(mkJpeg('PAGINA DOS')), width: 1240, height: 1754 }] }; },
     async ocr(o) { calls.push('ocr'); return { width: 1240, height: 1754, text: 'MANIFIESTO DE CARGA 001', words: [ { t: 'MANIFIESTO', x: 120, y: 150, w: 420, h: 64 }, { t: 'DE', x: 560, y: 150, w: 90, h: 64 }, { t: 'CARGA', x: 670, y: 150, w: 230, h: 64 }, { t: '001', x: 920, y: 150, w: 130, h: 64 } ] }; },
-    async saveAs(o) { calls.push('saveAs:' + o.name); window.__saved = o.data; return { uri: 'content://docs/escaneo.pdf', name: o.name }; },
-    async write(o) { calls.push('write:' + o.uri); window.__saved = o.data; return { uri: o.uri }; },
-    async share(o) { calls.push('share:' + o.name); return {}; },
-    async print(o) { calls.push('print'); return {}; },
+    // Capacitor guarda los datos de la llamada que abre una actividad (saveAs) en el estado de la ventana;
+    // con más de ~1 MB Android cierra la app. Se simula con un límite de 500 KB en esa llamada.
+    _big(o, m) { if (JSON.stringify(o).length > 500000) throw new Error('TransactionTooLargeException: ' + m); },
+    _stage: {},
+    async stageWrite(o) { calls.push('stageWrite'); const path = o.path || '/cache/guardar/' + Math.random().toString(36).slice(2);
+      const prev = this._stage[path] || new Uint8Array(0), add = Uint8Array.from(atob(o.data), c => c.charCodeAt(0));
+      const all = new Uint8Array(prev.length + add.length); all.set(prev); all.set(add, prev.length); this._stage[path] = all; return { path, bytes: all.length }; },
+    _take(o) { const b = o.path ? this._stage[o.path] : Uint8Array.from(atob(o.data || ''), c => c.charCodeAt(0)); delete this._stage[o.path];
+      let s = ''; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode.apply(null, b.subarray(i, i + 32768)); window.__saved = btoa(s); return b.length; },
+    async saveAs(o) { this._big(o, 'saveAs'); calls.push('saveAs:' + o.name); const n = this._take(o); return { uri: 'content://docs/escaneo.pdf', name: o.name, bytes: n }; },
+    async write(o) { calls.push('write:' + o.uri); const n = this._take(o); return { uri: o.uri, bytes: n }; },
+    async share(o) { calls.push('share:' + o.name); this._take(o); return {}; },
+    async print(o) { calls.push('print'); this._take(o); return {}; },
     // con staged: el archivo se entrega como temporal (path) que la página lee en binario; sin él, en base64 (versiones anteriores)
     async openDocument(o) { calls.push('openDocument' + (o && o.staged ? ':staged' : ''));
       if (o && o.staged) return { files: [{ uri: 'content://docs/texto.pdf', name: 'texto.pdf', mime: 'application/pdf', path: '/__t/texto.pdf' }] };
@@ -103,6 +114,30 @@ async def main():
         await pg.evaluate("D().pages[1].ov.push({id:uid(),type:'stamp',x:200,y:300,w:150,h:40,label:'RECIBIDO',color:'#d1242f',date:false}); D().setDirty(true)")
         await pg.evaluate("void saveDoc()"); await pg.wait_for_timeout(1200)
         check('write:content://docs/escaneo.pdf' in await pg.evaluate("__calls"), 'Guardar escribe sobre el mismo archivo')
+        # documento grande (escaneo de varios MB): el PDF no viaja dentro de la llamada que abre «Guardar como»
+        from PIL import Image
+        import io as _io, pikepdf
+        im = Image.effect_noise((1700, 2200), 60).convert('RGB'); jb = _io.BytesIO(); im.save(jb, 'JPEG', quality=95)
+        big = pikepdf.new()
+        img = pikepdf.Stream(big, jb.getvalue(), Type=pikepdf.Name.XObject, Subtype=pikepdf.Name.Image, Width=1700, Height=2200, ColorSpace=pikepdf.Name.DeviceRGB, BitsPerComponent=8, Filter=pikepdf.Name.DCTDecode)
+        big.pages.append(pikepdf.Page(pikepdf.Dictionary(Type=pikepdf.Name.Page, MediaBox=[0, 0, 612, 792], Contents=big.make_stream(b'q 612 0 0 792 0 0 cm /Im0 Do Q'), Resources=pikepdf.Dictionary(XObject=pikepdf.Dictionary(Im0=img)))))
+        big.save(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'dist', '__t', 'grande.pdf'))
+        await pg.evaluate("async () => { const b = new Uint8Array(await (await fetch('/__t/grande.pdf')).arrayBuffer()); await openBytes('grande.pdf', b); }")
+        size = await pg.evaluate("Object.values(D().sources)[0].bytes.length")
+        await pg.evaluate("__calls.length = 0; window.__saved = ''")
+        ok = await pg.evaluate("androidSaveAs(D(), null, 'grande-copia.pdf')")
+        saved = base64.b64decode(await pg.evaluate("__saved"))
+        calls = await pg.evaluate("__calls")
+        check(ok and len(saved) > 1_000_000 and calls.count('stageWrite') >= 1 and not any('TransactionTooLarge' in e for e in errs),
+              f'guardar un PDF de {len(saved) // 1024} KB: se prepara en un temporal por partes y el selector solo recibe la ruta ({calls.count("stageWrite")} partes)')
+        open(os.path.join(OUT, 'android_grande.pdf'), 'wb').write(saved)
+        check(len(PdfReader(os.path.join(OUT, 'android_grande.pdf')).pages) == 1 and size > 1_000_000, 'el archivo guardado está completo y abre')
+        # si Android escribe menos bytes de los enviados, se avisa (antes quedaba un archivo de 0 bytes sin aviso)
+        await pg.evaluate("window.__w = PSN.write; PSN.write = async o => ({ uri: o.uri, bytes: 0 }); 0")
+        await pg.evaluate("D().setDirty(true); void saveDoc()"); await pg.wait_for_timeout(1500)
+        check(await pg.locator('.toast:has-text("incompleto")').count() >= 1 and await pg.evaluate("D().dirty"), 'un archivo incompleto se avisa y el documento sigue con cambios sin guardar')
+        await pg.evaluate("PSN.write = window.__w; document.querySelectorAll('.toast').forEach(t => t.remove()); 0")
+        errs[:] = [e for e in errs if 'incompleto' not in e]
         # compartir, abrir y botón atrás
         await pg.evaluate("void shareDoc()"); await pg.wait_for_timeout(1000)
         check(any(c.startswith('share:') for c in await pg.evaluate("__calls")), 'compartir')

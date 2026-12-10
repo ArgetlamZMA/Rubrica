@@ -92,6 +92,7 @@ public class RubricaPlugin extends Plugin {
         // (antes de recoger el archivo de «Abrir con», para no borrarlo; son pocos archivos)
         purgeDir(stageDir(), 0);
         purgeDir(new File(getContext().getCacheDir(), "compartir"), 60 * 60 * 1000L);
+        purgeDir(saveDir(), 24 * 60 * 60 * 1000L);
         collectIntent(getActivity().getIntent(), false);
     }
 
@@ -271,12 +272,12 @@ public class RubricaPlugin extends Plugin {
     @PluginMethod
     public void write(PluginCall call) {
         String uri = call.getString("uri");
-        String data = call.getString("data");
-        if (uri == null || data == null) { call.reject("Faltan datos"); return; }
+        if (uri == null || (call.getString("data") == null && call.getString("path") == null)) { call.reject("Faltan datos"); return; }
         try {
-            writeTo(Uri.parse(uri), Base64.decode(data, Base64.DEFAULT));
+            long n = writePayload(call, Uri.parse(uri));
             JSObject r = new JSObject();
             r.put("uri", uri);
+            r.put("bytes", n);
             call.resolve(r);
         } catch (Exception e) {
             call.reject("No se pudo guardar en el archivo original: " + e.getMessage(), e);
@@ -296,6 +297,7 @@ public class RubricaPlugin extends Plugin {
     private void onSaveAsResult(PluginCall call, ActivityResult result) {
         if (call == null) return;
         if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null || result.getData().getData() == null) {
+            discardStaged(call);
             call.resolve(new JSObject());
             return;
         }
@@ -303,10 +305,11 @@ public class RubricaPlugin extends Plugin {
         new Thread(() -> {
             try {
                 persist(uri);
-                writeTo(uri, Base64.decode(call.getString("data", ""), Base64.DEFAULT));
+                long n = writePayload(call, uri);
                 JSObject r = new JSObject();
                 r.put("uri", uri.toString());
                 r.put("name", displayName(uri));
+                r.put("bytes", n);
                 call.resolve(r);
             } catch (Exception e) {
                 call.reject("No se pudo guardar: " + e.getMessage(), e);
@@ -325,8 +328,9 @@ public class RubricaPlugin extends Plugin {
             dir.mkdirs();
             File f = new File(dir, name);
             try (FileOutputStream out = new FileOutputStream(f)) {
-                out.write(Base64.decode(call.getString("data", ""), Base64.DEFAULT));
+                out.write(payload(call));
             }
+            discardStaged(call);
             Uri uri = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", f);
             Intent send = new Intent(Intent.ACTION_SEND);
             send.setType(call.getString("mime", "application/pdf"));
@@ -344,7 +348,9 @@ public class RubricaPlugin extends Plugin {
 
     @PluginMethod
     public void print(PluginCall call) {
-        final byte[] pdf = Base64.decode(call.getString("data", ""), Base64.DEFAULT);
+        final byte[] pdf;
+        try { pdf = payload(call); discardStaged(call); }
+        catch (Exception e) { call.reject("No se pudo preparar la impresión: " + e.getMessage(), e); return; }
         final String name = call.getString("name", "documento.pdf");
         getActivity().runOnUiThread(() -> {
             PrintManager pm = (PrintManager) getActivity().getSystemService(android.content.Context.PRINT_SERVICE);
@@ -406,12 +412,11 @@ public class RubricaPlugin extends Plugin {
                 JSArray pages = new JSArray();
                 if (res != null && res.getPages() != null) {
                     for (GmsDocumentScanningResult.Page p : res.getPages()) {
-                        byte[] bytes = readAll(p.getImageUri());
+                        // la imagen se entrega como temporal (path) que la página lee en binario, no en base64
+                        JSObject page = stageFile(p.getImageUri());
                         BitmapFactory.Options o = new BitmapFactory.Options();
                         o.inJustDecodeBounds = true;
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.length, o);
-                        JSObject page = new JSObject();
-                        page.put("data", Base64.encodeToString(bytes, Base64.NO_WRAP));
+                        BitmapFactory.decodeFile(page.getString("path"), o);
                         page.put("width", o.outWidth);
                         page.put("height", o.outHeight);
                         pages.put(page);
@@ -431,8 +436,17 @@ public class RubricaPlugin extends Plugin {
     @PluginMethod
     public void ocr(PluginCall call) {
         try {
-            byte[] bytes = Base64.decode(call.getString("data", ""), Base64.DEFAULT);
-            Bitmap bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+            String path = call.getString("path");
+            Bitmap bmp;
+            if (path != null) {
+                // imagen escaneada entregada como temporal (solo se aceptan rutas de esa carpeta)
+                File f = new File(path).getCanonicalFile();
+                if (!stageDir().getCanonicalFile().equals(f.getParentFile())) { call.reject("Ruta no permitida"); return; }
+                bmp = BitmapFactory.decodeFile(f.getAbsolutePath());
+            } else {
+                byte[] bytes = Base64.decode(call.getString("data", ""), Base64.DEFAULT);
+                bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+            }
             if (bmp == null) { call.reject("Imagen no válida"); return; }
             if (recognizer == null) recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
             final int w = bmp.getWidth(), h = bmp.getHeight();
@@ -798,6 +812,72 @@ public class RubricaPlugin extends Plugin {
         int n;
         while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
         return out.toByteArray();
+    }
+
+    /* ---------- Datos que la página manda a Android ----------
+       La página primero escribe el archivo en un temporal (stageWrite, por partes) y después llama a
+       write/saveAs/share/print solo con su ruta. Así el PDF nunca queda dentro de la llamada que abre el
+       selector «Guardar como»: Capacitor guarda los datos de esa llamada en el estado de la ventana al
+       pasar a segundo plano, y con más de ~1 MB Android cerraba la app (o, si la recreaba, los datos se
+       perdían y quedaba un archivo de 0 bytes). */
+    private File saveDir() {
+        File d = new File(getContext().getCacheDir(), "guardar");
+        //noinspection ResultOfMethodCallIgnored
+        d.mkdirs();
+        return d;
+    }
+
+    private File stagedOut(String path) throws Exception {
+        File f = new File(path).getCanonicalFile();
+        if (!saveDir().getCanonicalFile().equals(f.getParentFile())) throw new SecurityException("Ruta no permitida");
+        return f;
+    }
+
+    @PluginMethod
+    public void stageWrite(PluginCall call) {
+        String path = call.getString("path");
+        String data = call.getString("data", "");
+        try {
+            File f = path == null ? new File(saveDir(), java.util.UUID.randomUUID().toString() + ".bin") : stagedOut(path);
+            try (FileOutputStream os = new FileOutputStream(f, path != null)) { os.write(Base64.decode(data, Base64.DEFAULT)); }
+            JSObject r = new JSObject();
+            r.put("path", f.getAbsolutePath());
+            r.put("bytes", f.length());
+            call.resolve(r);
+        } catch (Exception e) {
+            call.reject("No se pudo preparar el archivo: " + e.getMessage(), e);
+        }
+    }
+
+    /** Bytes enviados por la página: del temporal (path) o, en versiones anteriores, en base64 (data). */
+    private byte[] payload(PluginCall call) throws Exception {
+        String path = call.getString("path");
+        if (path == null) return Base64.decode(call.getString("data", ""), Base64.DEFAULT);
+        try (InputStream in = new java.io.FileInputStream(stagedOut(path))) { return readAll(in); }
+    }
+
+    /** Escribe en el destino lo que mandó la página y devuelve cuántos bytes quedaron escritos. */
+    private long writePayload(PluginCall call, Uri uri) throws Exception {
+        String path = call.getString("path");
+        if (path == null) { byte[] b = Base64.decode(call.getString("data", ""), Base64.DEFAULT); writeTo(uri, b); return b.length; }
+        File src = stagedOut(path);
+        if (!src.exists()) throw new Exception("El archivo preparado ya no existe. Vuelva a guardar.");
+        long n = 0;
+        try (InputStream in = new java.io.FileInputStream(src); OutputStream out = getContext().getContentResolver().openOutputStream(uri, "wt")) {
+            if (out == null) throw new Exception("No se pudo escribir en " + uri);
+            byte[] buf = new byte[262144];
+            int k;
+            while ((k = in.read(buf)) > 0) { out.write(buf, 0, k); n += k; }
+        }
+        if (n != src.length()) throw new Exception("El archivo quedó incompleto (" + n + " de " + src.length() + " bytes).");
+        //noinspection ResultOfMethodCallIgnored
+        src.delete();
+        return n;
+    }
+
+    private void discardStaged(PluginCall call) {
+        try { String path = call.getString("path"); if (path != null) //noinspection ResultOfMethodCallIgnored
+            stagedOut(path).delete(); } catch (Exception ignored) { }
     }
 
     private void writeTo(Uri uri, byte[] bytes) throws Exception {

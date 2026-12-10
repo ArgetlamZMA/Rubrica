@@ -29,6 +29,7 @@ Las incidencias corregidas se registran en [Issues](https://github.com/ArgetlamZ
 - **Abrir archivos grandes ya no agota la memoria**: el documento pasa de Android a la página en binario desde un temporal, en lugar de un bloque de texto base64 un tercio más grande y copiado varias veces. Los temporales se borran al leerlos y al iniciar la app.
 - **Errores de caché** (#4): la app de Android ya no usa el *service worker* de la versión web, que guardaba copias de la app y del OCR en la caché y podía servir una versión vieja tras actualizar. Al iniciar se retira junto con su caché.
 - **El APK de una compilación de prueba ya se instala sobre la versión publicada** (#5): usa el código de su versión (1.5.0 → 10500) en lugar del número de ejecución, que era menor.
+- **Guardar ya no cierra la app ni deja archivos de 0 bytes** (#13, #14): «Guardar como» enviaba el PDF completo dentro de la llamada que abre el selector de Android; al pasar la app a segundo plano, Android no podía guardar ese estado (más de ~1 MB) y cerraba la app, o perdía los datos y quedaba un archivo vacío. Ahora el PDF se prepara antes en un temporal y el selector solo recibe su ruta. Si se escriben menos bytes de los esperados, la app avisa. Las páginas del escáner y su OCR también viajan como temporales, sin base64.
 - **Diagnóstico** (*Configuración → Diagnóstico…*): registra en el equipo los errores y los tiempos de apertura, para copiarlos o compartirlos al reportar un problema. No se envía nada.
 
 ## 1.4.0 — en preparación

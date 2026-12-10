@@ -23,6 +23,19 @@ async function androidFileBytes(f) {
     return new Uint8Array(await r.arrayBuffer());
   } finally { PSN.release({ path: f.path }).catch(() => { }); }
 }
+/** Escribe los bytes en un temporal de Android por partes y devuelve su ruta. write/saveAs/share/print
+    reciben solo la ruta: el archivo no viaja dentro de la llamada que abre el selector «Guardar como»
+    (Capacitor la guarda en el estado de la ventana y, con más de ~1 MB, Android cerraba la app). */
+async function androidStage(bytes) {
+  const CH = 3 * 1024 * 1024;
+  let path = null;
+  for (let i = 0; path === null || i < bytes.length; i += CH)
+    path = (await PSN.stageWrite({ path, data: u8ToB64(bytes.subarray(i, i + CH)) })).path;
+  return path;
+}
+function checkWritten(r, bytes) {
+  if (r && r.bytes != null && r.bytes !== bytes.length) throw new Error(tr(`El archivo quedó incompleto (${r.bytes} de ${bytes.length} bytes). Vuelva a guardar.`));
+}
 async function androidOpen(imagesOnly) {
   const r = await PSN.openDocument({ multiple: true, imagesOnly: !!imagesOnly, staged: true });
   const out = [];
@@ -35,7 +48,7 @@ async function androidOpenDocs() {
 async function saveToAndroid(doc, uri, preset) {
   try {
     const bytes = preset || await withBusy('Guardando…', upd => buildPdf(doc, { progress: upd }));
-    await withBusy('Escribiendo archivo…', () => PSN.write({ uri, data: u8ToB64(bytes) }));
+    await withBusy('Escribiendo archivo…', async () => checkWritten(await PSN.write({ uri, path: await androidStage(bytes) }), bytes));
     doc.androidUri = uri; if (!preset) doc.setDirty(false); addRecent(doc); renderTabs(); updateStatus();
     toast('Guardado: ' + doc.name, 'ok'); return true;
   } catch (e) { toast(e.message || String(e), 'err', 6000); return false; }
@@ -44,8 +57,9 @@ async function androidSaveAs(doc, preset, name) {
   try {
     const bytes = preset || await withBusy('Generando PDF…', upd => buildPdf(doc, { progress: upd }));
     let n = name || doc.name; if (!isPdfName(n)) n += '.pdf';
-    const r = await PSN.saveAs({ name: n, data: u8ToB64(bytes), mime: 'application/pdf' });
+    const r = await PSN.saveAs({ name: n, path: await withBusy('Preparando…', () => androidStage(bytes)), mime: 'application/pdf' });
     if (!r || !r.uri) return false;
+    checkWritten(r, bytes);
     doc.androidUri = r.uri; doc.name = r.name || n; doc.cloud = null; doc.handle = null; doc.nativePath = null;
     if (!preset) doc.setDirty(false); addRecent(doc); renderTabs(); updateStatus();
     toast('Guardado: ' + doc.name, 'ok'); return true;
@@ -56,7 +70,7 @@ async function shareDoc(doc = D()) {
   try {
     const bytes = await withBusy('Preparando…', upd => buildPdf(doc, { progress: upd }));
     let n = doc.name; if (!isPdfName(n)) n += '.pdf';
-    if (PSN) await PSN.share({ name: n, data: u8ToB64(bytes), mime: 'application/pdf' });
+    if (PSN) await PSN.share({ name: n, path: await androidStage(bytes), mime: 'application/pdf' });
     else if (navigator.canShare && navigator.canShare({ files: [new File([bytes], n, { type: 'application/pdf' })] })) await navigator.share({ files: [new File([bytes], n, { type: 'application/pdf' })], title: n });
     else download(pdfBlob(bytes), n);
   } catch (e) { if (!/abort|cancel/i.test(e.message || '')) toast('No se pudo compartir: ' + (e.message || e), 'err'); }
@@ -64,7 +78,7 @@ async function shareDoc(doc = D()) {
 /** En Android no hay «descargas» del navegador: se guarda con el selector del sistema */
 async function androidSaveBlob(blob, name) {
   const bytes = new Uint8Array(await blob.arrayBuffer());
-  try { const r = await PSN.saveAs({ name, data: u8ToB64(bytes), mime: blob.type || 'application/octet-stream' }); if (r && r.uri) toast('Guardado: ' + (r.name || name), 'ok'); }
+  try { const r = await PSN.saveAs({ name, path: await androidStage(bytes), mime: blob.type || 'application/octet-stream' }); if (r && r.uri) { checkWritten(r, bytes); toast('Guardado: ' + (r.name || name), 'ok'); } }
   catch (e) { toast('No se pudo guardar: ' + (e.message || e), 'err'); }
 }
 
@@ -84,13 +98,16 @@ async function scanDocument(appendTo) {
       const added = [];
       for (let k = 0; k < pages.length; k++) {
         upd(`Página ${k + 1} de ${pages.length}…`, k / pages.length * 100);
-        const bytes = b64ToU8(pages[k].data);
-        const [pg] = await addFileToDoc(doc, bytes, `pagina${k + 1}.jpg`, 'image/jpeg', size);
-        if (ocr) {
-          upd(`Reconociendo texto, página ${k + 1}…`);
-          try { addOcrWords(pg, await PSN.ocr({ data: pages[k].data })); } catch (e) { console.warn('OCR', e); }
-        }
-        added.push(pg);
+        // la página llega como temporal (path) leído en binario; versiones anteriores la mandaban en base64
+        const pk = pages[k], bytes = pk.path ? new Uint8Array(await (await fetch(CAP.convertFileSrc(pk.path))).arrayBuffer()) : b64ToU8(pk.data);
+        try {
+          const [pg] = await addFileToDoc(doc, bytes, `pagina${k + 1}.jpg`, 'image/jpeg', size);
+          if (ocr) {
+            upd(`Reconociendo texto, página ${k + 1}…`);
+            try { addOcrWords(pg, await PSN.ocr(pk.path ? { path: pk.path } : { data: pk.data })); } catch (e) { console.warn('OCR', e); }
+          }
+          added.push(pg);
+        } finally { if (pk.path) PSN.release({ path: pk.path }).catch(() => { }); }
       }
       if (appendTo) { doc.pushUndo(snap); doc.redo = []; doc.pages.splice(doc.cur + 1, 0, ...added); doc.setDirty(true); afterStructureChange(); }
       else { doc.pages = added; doc.dirty = true; addDoc(doc); }

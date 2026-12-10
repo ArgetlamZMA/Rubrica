@@ -1299,3 +1299,4 @@ Registro de diagnóstico	Diagnostic log	Registro de diagnóstico
 Errores y tiempos de apertura recientes de esta app. No se envían a ningún lado: cópielos o compártalos para reportar un problema.	Recent errors and opening times of this app. They are not sent anywhere: copy or share them to report a problem.	Erros e tempos de abertura recentes deste app. Não são enviados a lugar nenhum: copie-os ou compartilhe-os para relatar um problema.
 Sin eventos registrados.	No events recorded.	Nenhum evento registrado.
 Registro borrado.	Log cleared.	Registro apagado.
+El archivo quedó incompleto ({0} de {1} bytes). Vuelva a guardar.	The file was left incomplete ({0} of {1} bytes). Please save again.	O arquivo ficou incompleto ({0} de {1} bytes). Salve novamente.

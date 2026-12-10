@@ -69,7 +69,7 @@ async function diagDialog() {
   const r = await (m && m.result ? m.result : m);
   if (r === 'clear') { localStorage.removeItem(DIAG_KEY); toast(tr('Registro borrado.'), 'ok'); }
   else if (r === 'copy') { try { await navigator.clipboard.writeText(ta.value); toast(tr('Copiado.'), 'ok'); } catch { ta.select(); document.execCommand('copy'); toast(tr('Copiado.'), 'ok'); } }
-  else if (r === 'share') { try { await PSN.share({ name: 'diagnostico-rubrica.txt', mime: 'text/plain', data: u8ToB64(new TextEncoder().encode(ta.value)) }); } catch (e) { toast(e.message || String(e), 'err'); } }
+  else if (r === 'share') { try { await PSN.share({ name: 'diagnostico-rubrica.txt', mime: 'text/plain', path: await androidStage(new TextEncoder().encode(ta.value)) }); } catch (e) { toast(e.message || String(e), 'err'); } }
 }
 
 function toast(msg, kind = '', ms = 3200) {

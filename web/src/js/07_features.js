@@ -829,7 +829,7 @@ async function compressDialog() {
 /* ---------- Imprimir ---------- */
 async function printDoc() {
   const d = D(); if (!d) return;
-  if (PSN) { try { const bytes = await withBusy('Preparando impresión…', upd => buildPdf(d, { noEncrypt: true, progress: upd })); await PSN.print({ name: d.name, data: u8ToB64(bytes) }); } catch (e) { toast(e.message || String(e), 'err'); } return; }
+  if (PSN) { try { const bytes = await withBusy('Preparando impresión…', upd => buildPdf(d, { noEncrypt: true, progress: upd })); await PSN.print({ name: d.name, path: await androidStage(bytes) }); } catch (e) { toast(e.message || String(e), 'err'); } return; }
   try {
     const bytes = await withBusy('Preparando impresión…', upd => buildPdf(d, { noEncrypt: true, progress: upd }));
     const url = URL.createObjectURL(pdfBlob(bytes));
