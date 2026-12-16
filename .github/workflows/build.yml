@@ -290,6 +290,14 @@ jobs:
       - name: Validar con veraPDF (PDF/A-2b)
         run: |
           ls -la muestras
+          # Docker Hub a veces rechaza la descarga (429, límite de solicitudes): se reintenta y, si sigue sin
+          # responder, se avisa sin marcar la compilación como fallida. Un PDF/A que no pase sí la hace fallar.
+          ok=""
+          for espera in 0 30 90 180; do
+            sleep $espera
+            if docker pull -q verapdf/cli:latest; then ok=1; break; fi
+          done
+          if [ -z "$ok" ]; then echo "::warning::No se pudo descargar veraPDF de Docker Hub; validación PDF/A omitida en esta compilación"; exit 0; fi
           docker run --rm -v "$PWD/muestras:/data" verapdf/cli:latest --flavour 2b --format text /data/pdfa.pdf /data/pdfa_editado.pdf /data/pdfa_firmado.pdf | tee resultado.txt
           docker run --rm -v "$PWD/muestras:/data" verapdf/cli:latest --flavour 2b --format text -v /data/pdfa.pdf /data/pdfa_editado.pdf /data/pdfa_firmado.pdf | grep -E "FAIL|clause|test" | head -60 || true
           if grep -q "^FAIL" resultado.txt || ! grep -q "^PASS" resultado.txt; then echo "::error::Los PDF/A generados no pasan veraPDF"; exit 1; fi
