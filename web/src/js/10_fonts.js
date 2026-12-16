@@ -45,6 +45,32 @@ async function fontBytes(src) {
   if (src.idb) return (await idb.get('font:' + src.idb))?.bytes;
   throw new Error('Fuente sin origen');
 }
+/** Fuentes con contornos que además traen glifos en imagen o color (EBDT/CBDT, sbix, COLR): fontkit usa la
+    versión en imagen y el recorte falla («Cannot decode glyph 0»). Para el PDF se usan siempre los contornos. */
+function outlineGlyphs(fk) {
+  const t = fk && fk.directory && fk.directory.tables;
+  if (!t || !(t.glyf || t['CFF '] || t.CFF2)) return;
+  if (!(t.sbix || (t.COLR && t.CPAL) || t.CBLC || t.EBLC)) return;
+  fk._glyphs = {};
+  fk.getGlyph = function (g, chars = []) { if (!this._glyphs[g]) this._getBaseGlyph(g, chars); return this._glyphs[g] || null; };
+}
+/** Cómo incrustar una fuente: se prueba una vez en un documento aparte (pdf-lib solo recorta y escribe la
+    fuente al guardar, así que un fallo ahí hacía fallar todo el guardado). 'subset' (solo las letras usadas),
+    'full' (fuente completa) o 'none' (no se puede: se usa Helvetica). */
+function fontEmbedMode(ent) {
+  return ent.mode || (ent.mode = (async () => {
+    for (const subset of ent.cff ? [false] : [true, false]) {
+      try {
+        const d = await PL.PDFDocument.create(); d.registerFontkit(fontkit);
+        const f = await d.embedFont(ent.bytes, { subset }); outlineGlyphs(f.embedder.font);
+        d.addPage([100, 100]).drawText('AaÁñ0 ,.', { font: f, size: 10 });
+        await d.save();
+        return subset ? 'subset' : 'full';
+      } catch (e) { console.warn('Fuente', ent.family, subset ? 'recortada' : 'completa', e); }
+    }
+    return 'none';
+  })());
+}
 /** Carga una fuente del sistema: FontFace para pantalla + fuente pdf-lib para métricas. null si es estándar o no existe */
 function ensureFont(family, b, i) {
   if (isStdFont(family)) return Promise.resolve(null);
@@ -57,7 +83,7 @@ function ensureFont(family, b, i) {
       const bytes = await fontBytes(src);
       if (!FONTS.tmp) { FONTS.tmp = await PL.PDFDocument.create(); FONTS.tmp.registerFontkit(fontkit); }
       const metric = await FONTS.tmp.embedFont(bytes, { subset: true });
-      const fk = metric.embedder.font;
+      const fk = metric.embedder.font; outlineGlyphs(fk);
       const css = 'pdfs_' + key.replace(/[^a-z0-9]/gi, '_');
       const face = new FontFace(css, bytes); await face.load(); document.fonts.add(face);
       const upm = fk.unitsPerEm || 1000, asc = fk.ascent, desc = fk.descent;

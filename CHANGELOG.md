@@ -23,6 +23,10 @@ Las incidencias corregidas se registran en [Issues](https://github.com/ArgetlamZ
 - **Deshacer usa mucha menos memoria**: las páginas que no cambian se comparten entre pasos del historial (un documento de 120 páginas con OCR pasa de ≈1,2 GB a ≈40 MB en 40 pasos). Hasta 100 pasos, con un límite de 64 MB.
 - Leer en voz alta también lee las páginas giradas.
 
+### Correcciones
+
+- **«No se pudo guardar: Cannot decode glyph 0»** (#15): ocurría al guardar texto editado con fuentes que, además de los contornos, traen letras en imagen o en color. Ahora se incrustan sus contornos; si una fuente aun así no se puede recortar, se incrusta completa, y si no se puede incrustar, ese texto usa Helvetica y la app avisa en lugar de no guardar.
+
 ### Correcciones (Android)
 
 - **Páginas en blanco al abrir** (a veces durante minutos, #3): si la pantalla se reacomodaba mientras se dibujaban las primeras páginas, el visor se quedaba esperando y no las dibujaba hasta que uno se desplazaba. Ahora siempre continúa, cancela los dibujos que ya no sirven y no redibuja nada si solo cambia el alto (teclado, barras del sistema).

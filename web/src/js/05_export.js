@@ -106,13 +106,15 @@ async function assetImage(pdf, ctx, doc, assetId) {
 }
 async function getFont(pdf, ctx, fam, b, i) {
   if (!isStdFont(fam)) {
-    const ent = await ensureFont(fam, b, i);
-    if (ent) {
+    const ent = ctx.stdOnly ? null : await ensureFont(fam, b, i);
+    const mode = ent && await fontEmbedMode(ent);
+    if (ent && mode !== 'none') {
       if (ctx.fonts[ent.key]) return ctx.fonts[ent.key];
       if (!ctx.fk) { pdf.registerFontkit(fontkit); ctx.fk = true; }
-      try { return (ctx.fonts[ent.key] = await pdf.embedFont(ent.bytes, { subset: !ent.cff })); }
+      try { const f = await pdf.embedFont(ent.bytes, { subset: mode === 'subset' }); outlineGlyphs(f.embedder.font); return (ctx.fonts[ent.key] = f); }
       catch (e) { console.warn('No se pudo incrustar', fam, e); }
     }
+    if (ent) (ctx.replaced || (ctx.replaced = new Set())).add(fam); // instalada pero no se puede incrustar
     fam = 'Helvetica';
   }
   const n = stdFontName(fam, b, i);
@@ -363,7 +365,15 @@ async function buildPdf(doc, opts = {}) {
     const b = await buildPdfCore(doc, { ...opts, noEncrypt: true, flatten: true });
     return (await toPdfA(b, doc.meta || {}, opts.progress)).bytes;
   }
-  return buildPdfCore(doc, opts);
+  try { return await buildPdfCore(doc, opts); }
+  catch (e) {
+    // red de seguridad: si una fuente impide guardar, se guarda con fuentes estándar y se avisa
+    if (opts._stdFonts || !/glyph|font|fuente|cmap|loca|glyf|CFF/i.test(e?.message || '')) throw e;
+    console.warn('Guardado con fuentes estándar por', e);
+    const out = await buildPdfCore(doc, { ...opts, _stdFonts: true });
+    toast(tr('Una fuente del texto editado no se pudo incrustar; se guardó con Helvetica.'), '', 7000);
+    return out;
+  }
 }
 async function buildPdfCore(doc, opts = {}) {
   commitEditing();
@@ -411,7 +421,7 @@ async function buildPdfCore(doc, opts = {}) {
       } else outPages.push(pdf.addPage([p.w, p.h]));
     }
   }
-  const ctx = { fonts: {}, images: {}, notes: [], fields: [] };
+  const ctx = { fonts: {}, images: {}, notes: [], fields: [], stdOnly: !!opts._stdFonts };
   for (let i = 0; i < pages.length; i++) {
     prog('Aplicando cambios…', 45 + (i / pages.length) * 35);
     const p = pages[i], pg = outPages[i];
@@ -420,6 +430,7 @@ async function buildPdfCore(doc, opts = {}) {
     if (p.ov.some(o => o.type === 'textedit') && doc.sources[p.src]?.kind === 'pdf') stripEditedText(pdf, pg, p);
     if (p.ov.length) await drawOverlays(pdf, pg, p, ctx, doc);
   }
+  if (ctx.replaced && !opts._stdFonts && !opts.quiet) toast(tr(`No se pudo incrustar la fuente «${[...ctx.replaced].join(', ')}»; ese texto se guardó con Helvetica.`), '', 7000);
   addNoteAnnots(pdf, ctx.notes);
   await addFields(pdf, ctx.fields);
   const m = doc.meta || {};

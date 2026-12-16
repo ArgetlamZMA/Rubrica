@@ -64,6 +64,38 @@ async def main():
                 sigs = PdfFileReader(fh).embedded_signatures
                 st = [await async_validate_pdf_signature(s, vc) for s in sigs]
                 check(len(sigs) == n and all(x.intact and x.valid for x in st), f'pyHanko: {k} con {n} firma(s) íntegra(s) y válida(s)')
+        # fuentes con glifos en imagen además de contornos (EBDT): antes, «No se pudo guardar: Cannot decode glyph 0»
+        await open_fixture(pg, 'texto.pdf'); await pg.wait_for_timeout(500)
+        await pg.evaluate("""async () => {
+          const bytes = new Uint8Array(await (await fetch('/__t/AnonymousPro-Regular.ttf')).arrayBuffer());
+          for (const f of ['Anonymous Pro', 'Anonymous Pro B', 'Anonymous Pro C']) registerFace(f, 'Regular', { bytes });
+          window.__put = fam => { const p = D().pages[0]; p.ov = p.ov.filter(o => o.id !== 'ft'); p.ov.push({ id: 'ft', type: 'text', text: 'Prueba de fuente Añ 123', x: 60, y: 60, w: 300, h: 24, size: 14, color: '#000000', font: fam, pad: 2 }); };
+          document.querySelectorAll('.toast').forEach(t => t.remove());
+        }""")
+        await pg.evaluate("__put('Anonymous Pro')")
+        r = await pg.evaluate("async () => { try { return u8ToB64(await buildPdf(D())); } catch (e) { return 'ERR ' + e.message; } }")
+        check(not r.startswith('ERR'), f'guarda texto con una fuente que trae glifos en imagen ({r[:60] if r.startswith("ERR") else "ok"})')
+        if not r.startswith('ERR'):
+            path = save_b64('fuente_ebdt.pdf', r)
+            import pikepdf
+            with pikepdf.open(path) as q:
+                fonts = [f for pg_ in q.pages for f in pg_.Resources.get('/Font', {}).values()]
+                names = [str(f.get('/BaseFont')) for f in fonts]
+                ff = [f for f in fonts if 'Anonymous' in str(f.get('/BaseFont'))]
+                size = len(ff[0].DescendantFonts[0].FontDescriptor.FontFile2.read_raw_bytes()) if ff else 0
+            check(ff and size < 158100 * 0.6 and 'Prueba de fuente' in PdfReader(path).pages[0].extract_text(),
+                  f'la fuente queda incrustada solo con las letras usadas ({size // 1024} KB de 154 KB) y el texto se puede copiar {names}')
+        # si el recorte fallara, la fuente se incrusta completa
+        await pg.evaluate("window.__og = outlineGlyphs; outlineGlyphs = () => { }; __put('Anonymous Pro B'); 0")
+        r = await pg.evaluate("async () => { try { await buildPdf(D()); return (await ensureFont('Anonymous Pro B', false, false)).mode; } catch (e) { return 'ERR ' + e.message; } }")
+        check(r == 'full', f'si no se puede recortar, se incrusta completa ({r})')
+        # red de seguridad: un fallo de fuente al guardar ya no impide guardar
+        await pg.evaluate("window.__fem = fontEmbedMode; fontEmbedMode = async () => 'subset'; __put('Anonymous Pro C'); 0")
+        r = await pg.evaluate("async () => { try { return (await buildPdf(D())).length; } catch (e) { return 'ERR ' + e.message; } }")
+        warned = await pg.locator('.toast:has-text("Helvetica")').count()
+        check(isinstance(r, int) and r > 1000 and warned >= 1, f'si una fuente falla al guardar, se guarda con Helvetica y se avisa ({r}, aviso: {warned})')
+        await pg.evaluate("outlineGlyphs = window.__og; fontEmbedMode = window.__fem; D().pages[0].ov = D().pages[0].ov.filter(o => o.id !== 'ft'); 0")
+        errs[:] = [e for e in errs if 'decode glyph' not in e]
         check(not errs, 'sin errores de JavaScript ' + str(errs[:3]))
         await b.close()
     done()
